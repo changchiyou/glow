@@ -320,10 +320,14 @@ func (m pagerModel) update(msg tea.Msg) (pagerModel, tea.Cmd) {
 
 	case tea.KeyPressMsg:
 		if m.prompt != 0 {
-			if status := m.updatePrompt(msg.String(), msg.Text); status.message != "" {
-				return m, m.showStatusMessage(status)
+			status, cmd := m.updatePrompt(msg.String(), msg.Text)
+			if cmd != nil {
+				cmds = append(cmds, cmd)
 			}
-			return m, nil
+			if status.message != "" {
+				cmds = append(cmds, m.showStatusMessage(status))
+			}
+			return m, tea.Batch(cmds...)
 		}
 		if m.tocFocus && m.tocWidth() > 0 && m.updateTOC(msg.String()) {
 			return m, nil
@@ -636,6 +640,7 @@ func (m pagerModel) helpView() (s string) {
 	s += "/        search              " + col1[6] + "\n"
 	s += "n/N      next/prev match\n"
 	s += ":        go to line or %\n"
+	s += ":set nu  line numbers on/off\n"
 	s += "]/[      next/prev heading\n"
 	s += "o        contents sidebar    tab     focus sidebar\n"
 	s += "y        copy code block     }/{     next/prev code block"

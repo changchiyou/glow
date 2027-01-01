@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/glow/v3/utils"
 	"charm.land/lipgloss/v2"
 	xansi "github.com/charmbracelet/x/ansi"
@@ -112,8 +113,9 @@ func (m *pagerModel) clearSearch() {
 	m.highlight()
 }
 
-// updatePrompt handles a key pressed while a prompt is open.
-func (m *pagerModel) updatePrompt(key, typed string) pagerStatusMessage {
+// updatePrompt handles a key pressed while a prompt is open. The command
+// returns its render command, if any.
+func (m *pagerModel) updatePrompt(key, typed string) (pagerStatusMessage, tea.Cmd) {
 	switch key {
 	case keyEsc:
 		m.prompt = 0
@@ -130,11 +132,14 @@ func (m *pagerModel) updatePrompt(key, typed string) pagerStatusMessage {
 			break
 		}
 		if prompt == promptCopy {
-			return m.copyCodeBlock(m.input)
+			return m.copyCodeBlock(m.input), nil
 		}
 		if prompt == promptGoto {
+			if strings.HasPrefix(strings.ToLower(m.input), "set ") {
+				return m.applySetNumbers()
+			}
 			if !m.gotoTarget(m.input) {
-				return pagerStatusMessage{"Not a line number or percentage: " + m.input, true}
+				return pagerStatusMessage{"Not a line number, percentage or set nu: " + m.input, true}, nil
 			}
 			break
 		}
@@ -142,7 +147,7 @@ func (m *pagerModel) updatePrompt(key, typed string) pagerStatusMessage {
 		m.matches = m.findMatches()
 		if len(m.matches) == 0 {
 			m.clearSearch()
-			return pagerStatusMessage{"No matches: " + m.input, true}
+			return pagerStatusMessage{"No matches: " + m.input, true}, nil
 		}
 		first := 0
 		for i, hit := range m.matches {
@@ -155,7 +160,49 @@ func (m *pagerModel) updatePrompt(key, typed string) pagerStatusMessage {
 	default:
 		m.input += typed
 	}
-	return pagerStatusMessage{}
+	return pagerStatusMessage{}, nil
+}
+
+// parseSetNumbers parses vim's ":set nu", ":set nonu" and ":set nu!".
+// It returns "on", "off" or "toggle".
+func parseSetNumbers(input string) (string, bool) {
+	f := strings.Fields(strings.ToLower(strings.TrimSpace(input)))
+	if len(f) != 2 || f[0] != "set" {
+		return "", false
+	}
+	spec, bang := strings.CutSuffix(f[1], "!")
+	var setting string
+	switch spec {
+	case "nu", "number":
+		setting = "on"
+	case "nonu", "nonumber":
+		setting = "off"
+	default:
+		return "", false
+	}
+	if bang {
+		setting = "toggle"
+	}
+	return setting, true
+}
+
+// applySetNumbers toggles the line-number gutter with vim's
+// ":set nu", ":set nonu" and ":set nu!".
+func (m *pagerModel) applySetNumbers() (pagerStatusMessage, tea.Cmd) {
+	setting, ok := parseSetNumbers(m.input)
+	if !ok {
+		return pagerStatusMessage{"Unknown setting: " + m.input, true}, nil
+	}
+	if !m.common.cfg.GlamourEnabled {
+		return pagerStatusMessage{"Line numbers require styling", true}, nil
+	}
+	if !utils.IsMarkdownFile(m.currentDocument.Note) {
+		// Code files always show the gutter.
+		return pagerStatusMessage{"Line numbers always on", true}, nil
+	}
+	on := setting == "on" || setting == "toggle" && !m.common.cfg.ShowLineNumbers
+	m.common.cfg.ShowLineNumbers = on
+	return pagerStatusMessage{}, renderWithGlamour(*m, string(utils.RemoveFrontmatter([]byte(m.currentDocument.Body))))
 }
 
 // gotoTarget scrolls to "42" (a line) or "50%".
